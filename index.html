@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI ระบบสแกนผิวและแนะนำสินค้า (Real AI)</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image"></script>
+    <style>
+        /* สไตล์พื้นฐาน (ใช้ของเดิมได้เลย) */
+        body { font-family: 'Segoe UI', sans-serif; background-color: #f4f7f6; text-align: center; padding: 20px; }
+        .container { max-width: 500px; margin: 0 auto; background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        video { width: 100%; border-radius: 8px; background: #000; display: none; }
+        canvas { display: none; }
+        .btn { background-color: #3498db; color: white; border: none; padding: 12px 20px; font-size: 16px; border-radius: 8px; cursor: pointer; margin-top: 15px; width: 100%; }
+        .btn:disabled { background-color: #95a5a6; cursor: not-allowed; }
+        #result-section { display: none; margin-top: 20px; padding: 15px; border: 1px solid #e0e6ed; border-radius: 8px; background: #fafbfc; }
+        .product-item { background: #fff; margin-bottom: 10px; padding: 10px; border-left: 4px solid #2ecc71; text-align: left; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>✨ AI สแกนผิวหน้า (TensorFlow.js)</h1>
+    <video id="camera" autoplay playsinline></video>
+    <canvas id="snapshot"></canvas>
+    
+    <button id="start-btn" class="btn">📸 เปิดกล้องเพื่อสแกน</button>
+    <button id="capture-btn" class="btn" style="display:none;" disabled>⏳ กำลังโหลดโมเดล AI...</button>
+
+    <div id="result-section">
+        <h3 id="skin-condition">กำลังวิเคราะห์...</h3>
+        <p><strong>ความแม่นยำ (Confidence): <span id="confidence-score">-</span>%</strong></p>
+        <p><strong>สินค้าที่แนะนำสำหรับคุณ:</strong></p>
+        <ul id="recommendations" style="list-style: none; padding: 0;"></ul>
+        <button id="retry-btn" class="btn" style="background-color: #e74c3c;">🔄 สแกนใหม่</button>
+    </div>
+</div>
+
+<script>
+    // ---------------------------------------------------------
+    // ⚠️ นำลิงก์จาก Teachable Machine มาวางแทนที่ตรงนี้
+    const URL = "https://teachablemachine.withgoogle.com/models/YOUR_MODEL_ID_HERE/";
+    // ---------------------------------------------------------
+
+    let model, maxPredictions;
+    let stream = null;
+
+    const video = document.getElementById('camera');
+    const canvas = document.getElementById('snapshot');
+    const startBtn = document.getElementById('start-btn');
+    const captureBtn = document.getElementById('capture-btn');
+    const resultSection = document.getElementById('result-section');
+    const skinConditionText = document.getElementById('skin-condition');
+    const confidenceScore = document.getElementById('confidence-score');
+    const recommendationsList = document.getElementById('recommendations');
+    const retryBtn = document.getElementById('retry-btn');
+
+    // ฐานข้อมูลสินค้า (ชื่อคลาสต้องตรงกับที่คุณตั้งใน Teachable Machine เป๊ะๆ)
+    const productDatabase = {
+        "ผิวแห้ง": ["💧 มอยส์เจอร์ไรเซอร์เข้มข้น", "✨ เซรั่มไฮยาลูรอน"],
+        "ผิวมัน/เป็นสิว": ["🌿 โฟมล้างหน้าลดความมัน", "💧 เจลแต้มสิว"],
+        "ผิวมีริ้วรอย": ["🍊 วิตามินซีเซรั่ม", "🌙 เรตินอลไนท์ครีม"]
+    };
+
+    // โหลดโมเดล AI ทันทีที่เปิดหน้าเว็บ
+    async function initModel() {
+        const modelURL = URL + "model.json";
+        const metadataURL = URL + "metadata.json";
+        
+        try {
+            model = await tmImage.load(modelURL, metadataURL);
+            maxPredictions = model.getTotalClasses();
+            captureBtn.textContent = "🔍 เริ่มวิเคราะห์ผิว";
+            captureBtn.disabled = false;
+        } catch (error) {
+            console.error("โหลดโมเดลไม่สำเร็จ:", error);
+            captureBtn.textContent = "❌ เกิดข้อผิดพลาดในการโหลด AI";
+        }
+    }
+    
+    // เรียกใช้งานฟังก์ชันโหลดโมเดล
+    initModel();
+
+    // เปิดกล้อง
+    startBtn.addEventListener('click', async () => {
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+            video.srcObject = stream;
+            video.style.display = 'block';
+            startBtn.style.display = 'none';
+            captureBtn.style.display = 'block';
+        } catch (err) {
+            alert("ไม่สามารถเข้าถึงกล้องได้ครับ");
+        }
+    });
+
+    // ถ่ายภาพและส่งให้ AI วิเคราะห์
+    captureBtn.addEventListener('click', async () => {
+        // วาดภาพลง Canvas
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        
+        // ปิดกล้อง
+        if (stream) { stream.getTracks().forEach(track => track.stop()); }
+        video.style.display = 'none';
+        captureBtn.style.display = 'none';
+        resultSection.style.display = 'block';
+        
+        skinConditionText.innerHTML = "⏳ AI กำลังประมวลผล...";
+        recommendationsList.innerHTML = "";
+
+        // วิเคราะห์ภาพด้วย AI
+        await predictSkin();
+    });
+
+    // ฟังก์ชันทำนายผล
+    async function predictSkin() {
+        // ส่งภาพจาก canvas เข้าไปในโมเดล
+        const prediction = await model.predict(canvas);
+        
+        let highestProb = 0;
+        let bestMatch = "";
+
+        // หาผลลัพธ์ที่มีเปอร์เซ็นต์ความแม่นยำสูงที่สุด
+        for (let i = 0; i < maxPredictions; i++) {
+            if (prediction[i].probability > highestProb) {
+                highestProb = prediction[i].probability;
+                bestMatch = prediction[i].className;
+            }
+        }
+
+        // แสดงผล
+        skinConditionText.innerHTML = `ตรวจพบสภาพผิว: <strong><span style="color:#e67e22;">${bestMatch}</span></strong>`;
+        confidenceScore.innerText = (highestProb * 100).toFixed(2);
+        
+        // ดึงสินค้าจากฐานข้อมูล
+        const recommendedProducts = productDatabase[bestMatch] || ["ไม่พบสินค้าที่ตรงกับสภาพผิว"];
+        
+        recommendedProducts.forEach(product => {
+            const li = document.createElement('li');
+            li.className = 'product-item';
+            li.textContent = product;
+            recommendationsList.appendChild(li);
+        });
+    }
+
+    // ปุ่มสแกนใหม่
+    retryBtn.addEventListener('click', () => {
+        resultSection.style.display = 'none';
+        startBtn.style.display = 'block';
+    });
+</script>
+
+</body>
+</html>
